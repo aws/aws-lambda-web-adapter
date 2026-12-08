@@ -96,6 +96,8 @@ sam build
 sam deploy --guided
 ```
 
+This template's HTTP API has no auth, so anyone with the URL can call it. That's fine for a quick test. For anything else, add auth on the API, such as an IAM or JWT authorizer, or check callers in your app.
+
 For arm64, set `Architectures: [arm64]` and use the `LambdaAdapterLayerArm64` layer. The layer ARNs for every Region are in [Zip Packages](../getting-started/zip-packages.md).
 
 ## Deploy a container image with SAM
@@ -141,6 +143,8 @@ Resources:
 sam build
 sam deploy --guided
 ```
+
+Like the zip template, this HTTP API has no auth. See the note in the zip section above.
 
 ## Deploy with the CDK
 
