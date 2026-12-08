@@ -189,7 +189,7 @@ const url = fn.addFunctionUrl({
 new CfnOutput(stack, 'FunctionUrl', { value: url.url });
 ```
 
-`stack.region` must resolve to a real Region for the layer ARN, so deploy with a Region set (for example `CDK_DEFAULT_REGION` or `env` on the stack).
+The layer ARN uses `stack.region`, so the same app deploys to any Region the layer is published in.
 
 For a container image, swap the function for:
 
