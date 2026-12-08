@@ -20,7 +20,7 @@ Each section links the working example in this repo that it is based on.
 |---|---|---|
 | How the adapter gets in | Lambda layer, plus `AWS_LAMBDA_EXEC_WRAPPER=/opt/bootstrap` | One `COPY` line in your Dockerfile |
 | Your start command | A `run.sh` handler that starts uvicorn | The image `CMD` |
-| Runtime | AWS managed Python runtime (for example `python3.14`) | Any base image, such as `python:3.14-slim` |
+| Runtime | AWS managed Python runtime (for example `python3.15`) | Any base image, such as `python:3.15-slim` |
 | Good for | Small apps, fast builds, no registry | Native dependencies, large packages, the same image on Lambda, ECS or EC2 |
 | Examples | [fastapi-zip](https://github.com/aws/aws-lambda-web-adapter/tree/main/examples/fastapi-zip) | [fastapi](https://github.com/aws/aws-lambda-web-adapter/tree/main/examples/fastapi) |
 
@@ -71,7 +71,7 @@ Resources:
     Properties:
       CodeUri: app/
       Handler: run.sh
-      Runtime: python3.14
+      Runtime: python3.15
       MemorySize: 256
       Timeout: 10
       Environment:
@@ -105,7 +105,7 @@ For arm64, set `Architectures: [arm64]` and use the `LambdaAdapterLayerArm64` la
 `app/Dockerfile`:
 
 ```dockerfile
-FROM public.ecr.aws/docker/library/python:3.14-slim
+FROM public.ecr.aws/docker/library/python:3.15-slim
 COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0 /lambda-adapter /opt/extensions/lambda-adapter
 ENV PORT=8000
 WORKDIR /var/task
@@ -165,12 +165,12 @@ const adapterLayer = lambda.LayerVersion.fromLayerVersionArn(
 );
 
 const fn = new lambda.Function(stack, 'FastAPIFunction', {
-  runtime: lambda.Runtime.PYTHON_3_14,
+  runtime: lambda.Runtime.PYTHON_3_15,
   architecture: lambda.Architecture.X86_64,
   handler: 'run.sh',
   code: lambda.Code.fromAsset(path.join(__dirname, 'app'), {
     bundling: {
-      image: lambda.Runtime.PYTHON_3_14.bundlingImage,
+      image: lambda.Runtime.PYTHON_3_15.bundlingImage,
       command: [
         'bash', '-c',
         'pip install -r requirements.txt -t /asset-output && cp -au . /asset-output',
@@ -209,7 +209,7 @@ The Dockerfile already holds the adapter, so no layer or exec wrapper is needed.
 
 ### Who can call the function URL
 
-`AWS_IAM` means only signed requests from allowed IAM principals get in. `NONE` makes the URL public to anyone on the internet, and you pay for every call it gets. Use `NONE` only for public endpoints you mean to expose, and add your own auth inside the app if you do.
+`AWS_IAM` means only signed requests from allowed IAM principals get in. A caller needs both `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` permissions. See [Control access to Lambda function URLs](https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html). `NONE` makes the URL public to anyone on the internet, and you pay for every call it gets. Use `NONE` only for public endpoints you mean to expose, and add your own auth inside the app if you do.
 
 To call an `AWS_IAM` URL from your shell:
 
@@ -301,17 +301,17 @@ Examples: [fastapi-response-streaming-zip](https://github.com/aws/aws-lambda-web
 Many FastAPI tutorials store data in a local SQLite file, such as `sqlite:///./app.db`. On Lambda, that doesn't work the way it does on your laptop:
 
 - Your package (`/var/task`) is read-only, so SQLite can't write a database file there.
-- `/tmp` is writable, but each execution environment has its own `/tmp`. It's 512 MB by default, up to 10,240 MB.
-- Lambda runs one environment per concurrent request. Two environments mean two separate copies of the database, and their writes never meet.
+- `/tmp` is writable, but [each execution environment has its own `/tmp`](https://docs.aws.amazon.com/lambda/latest/dg/configuration-ephemeral-storage.html). It's 512 MB by default, up to 10,240 MB.
+- Lambda [runs one environment per concurrent request](https://docs.aws.amazon.com/lambda/latest/dg/lambda-concurrency.html). Two environments mean two separate copies of the database, and their writes never meet.
 - Lambda shuts environments down when it wants, and their `/tmp` goes with them. So anything written there can disappear.
 
 So pick by what the database is for:
 
 | The SQLite file holds | Do this |
 |---|---|
-| Read-only data you ship with the app | Bundle it in the package and open it read-only, for example `sqlite:///file:/var/task/data.db?mode=ro&uri=true` |
+| Read-only data you ship with the app | Bundle it in the package and open it read-only. With SQLAlchemy, that's `sqlite:///file:/var/task/data.db?mode=ro&uri=true`. |
 | A cache you can rebuild | Copy or build it in `/tmp` at startup. Expect it to be lost. |
-| Data you must keep | Move it to a managed database, such as Amazon DynamoDB or Amazon Aurora. Aurora Serverless v2 also scales down when idle. |
+| Data you must keep | Move it to a managed database, such as Amazon DynamoDB or Amazon Aurora. Aurora serverless can [scale to zero ACUs and pause](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html) when idle. |
 
 Avoid putting a SQLite file you write to on a network file system such as Amazon EFS, shared across environments. SQLite [warns against](https://www.sqlite.org/useovernet.html) using it over a network file system, because file locking there can't be trusted.
 
