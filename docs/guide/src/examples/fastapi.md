@@ -10,9 +10,11 @@ It covers:
 - streaming responses over a Lambda function URL
 - what to do about a local SQLite file
 
-Each section links the working example in this repo that it is based on.
+Where this repo has a working example, the section links it.
 
-> **Lambda Web Functions.** Lambda now has two kinds of functions. Lambda Event Functions (previously called Lambda functions) are what this guide uses. [Lambda Web Functions](https://docs.aws.amazon.com/lambda/latest/dg/web-functions.html) run a web app directly, with no adapter, and [load a FastAPI app](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-python.html) from `main:app`. Python on Web Functions is in public preview on the `python3.15` runtime. Preview runtimes aren't covered by the Lambda SLA or Technical Support, and aren't meant for production. For production apps, and for any app packaged as a container image, use Lambda Web Adapter on Event Functions as this guide shows.
+The snippets use `python3.15` and `AWS_IAM` function URLs. Some linked examples pin older Python runtimes or use `AuthType: NONE`. Any supported Python runtime works, and [Who can call the function URL](#who-can-call-the-function-url) explains the auth choice.
+
+> **Lambda Web Functions.** Lambda now has two kinds of functions. Lambda Event Functions (previously called Lambda functions) are what this guide uses. [Lambda Web Functions](https://docs.aws.amazon.com/lambda/latest/dg/web-functions.html) run a web app directly, with no adapter, and [load a FastAPI app](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-python.html) from `main:app`. As of this writing, Python on Web Functions is in public preview on the `python3.15` runtime ([Web Function runtimes](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-runtimes.html)). Preview runtimes aren't covered by the Lambda SLA or Technical Support, and aren't meant for production. For production apps, and for any app packaged as a container image, use Lambda Web Adapter on Event Functions as this guide shows.
 
 ## Zip or container
 
@@ -148,7 +150,7 @@ Like the zip template, this HTTP API has no auth. See the note in the zip sectio
 
 ## Deploy with the CDK
 
-The CDK app below, in TypeScript, deploys the same zip package. It bundles `requirements.txt` with the Lambda Python build image, attaches the adapter layer and adds a function URL.
+The CDK app below, in TypeScript, deploys the same zip package. It bundles `requirements.txt` with the Lambda Python build image, attaches the adapter layer and adds a function URL. It needs `aws-cdk-lib` 2.276.0 or later for `Runtime.PYTHON_3_15`, and it assumes a CommonJS project, as `cdk init app --language typescript` creates.
 
 ```typescript
 import * as path from 'path';
@@ -220,6 +222,8 @@ curl --aws-sigv4 "aws:amz:us-east-1:lambda" \
   "https://<url-id>.lambda-url.us-east-1.on.aws/"
 ```
 
+Replace `us-east-1` with your function's Region in both places. `--aws-sigv4` needs curl 7.75 or later. The `x-amz-security-token` header is only needed with temporary credentials.
+
 ## Scale to zero and cold starts
 
 Lambda runs your app only while requests come in. When it's idle, no execution environment runs, and you pay nothing for compute. The first request after that starts a new environment. Lambda starts the adapter and uvicorn, the adapter waits for the readiness check to pass, and then the request goes through. That startup is the cold start.
@@ -286,13 +290,7 @@ const url = fn.addFunctionUrl({
 
 The two settings must match. Compression (`AWS_LWA_ENABLE_COMPRESSION`) doesn't work with streaming. API Gateway can also stream, but ALB can't. See [Response Streaming](../configuration/response-streaming.md).
 
-Limits to plan for, from the [Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html) and [response streaming](https://docs.aws.amazon.com/lambda/latest/dg/configuration-response-streaming.html) pages:
-
-- A streamed response can be up to 200 MB, compared with 6 MB for a buffered one.
-- The first 6 MB streams at full speed. After that, Lambda caps it at 2 MBps.
-- Raise `Timeout` to cover your longest stream. The maximum is 30 minutes.
-- If the client disconnects, the function keeps running, and you pay for the full duration. Don't set a longer timeout than you need.
-- Function URLs don't stream inside a VPC. There, call the function with the `InvokeWithResponseStream` API instead.
+Raise `Timeout` to cover your longest stream. For size, bandwidth, billing and VPC limits, see [Response streaming for Lambda Event Functions](https://docs.aws.amazon.com/lambda/latest/dg/configuration-response-streaming.html) in the Lambda docs.
 
 Examples: [fastapi-response-streaming-zip](https://github.com/aws/aws-lambda-web-adapter/tree/main/examples/fastapi-response-streaming-zip) and [fastapi-response-streaming](https://github.com/aws/aws-lambda-web-adapter/tree/main/examples/fastapi-response-streaming).
 
@@ -311,7 +309,7 @@ So pick by what the database is for:
 |---|---|
 | Read-only data you ship with the app | Bundle it in the package and open it read-only. With SQLAlchemy, that's `sqlite:///file:/var/task/data.db?mode=ro&uri=true`. |
 | A cache you can rebuild | Copy or build it in `/tmp` at startup. Expect it to be lost. |
-| Data you must keep | Move it to a managed database, such as Amazon DynamoDB or Amazon Aurora. Aurora serverless can [scale to zero ACUs and pause](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html) when idle. |
+| Data you must keep | Move it to a managed database, such as Amazon DynamoDB or Amazon Aurora. As of this writing, Aurora serverless can [scale to zero ACUs and pause](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html) when idle. |
 
 Avoid putting a SQLite file you write to on a network file system such as Amazon EFS, shared across environments. SQLite [warns against](https://www.sqlite.org/useovernet.html) using it over a network file system, because file locking there can't be trusted.
 
