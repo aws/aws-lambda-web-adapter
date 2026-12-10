@@ -6,6 +6,9 @@
     var GUIDE_TITLE = "AWS Lambda Web Adapter";
     var GUIDE_SUBTITLE = "User Guide";
 
+    // This script depends on the sidebar markup of the mdBook version pinned in
+    // .github/workflows/docs.yaml (#sidebar .sidebar-scrollbox ol.chapter).
+    // Recheck it whenever that version changes.
     var sidebar = document.querySelector("#sidebar .sidebar-scrollbox");
     var chapters = sidebar && sidebar.querySelector("ol.chapter");
     var homeLink = chapters && chapters.querySelector("a[href]");

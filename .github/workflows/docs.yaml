@@ -23,6 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # docs/guide/theme/aws-docs.js relies on the sidebar markup of this mdBook version.
+      # Recheck the script when you bump it.
       - name: Install mdBook
         run: |
           mkdir -p $HOME/bin

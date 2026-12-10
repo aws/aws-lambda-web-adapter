@@ -8,6 +8,16 @@
     --sidebar-width: 300px;
 }
 
+/* Fallbacks for the themes this file does not restyle (Coal, Ayu, Rust).
+ * :where() keeps specificity at zero, so .light, .navy and mdBook's own theme
+ * blocks always win. mdBook defines --warning-border for every theme itself. */
+:where(:root) {
+    --topbar-bg: #0f141a;
+    --warning-bg: rgba(255, 193, 7, 0.12);
+    --important-bg: rgba(219, 0, 0, 0.12);
+    --important-border: #e03c3c;
+}
+
 /* ── Light theme (Cloudscape light) ── */
 .light {
     --bg: #ffffff;
@@ -18,7 +28,7 @@
 
     --sidebar-bg: #ffffff;
     --sidebar-fg: #0f141a;
-    --sidebar-non-existant: #8c8c94;
+    --sidebar-non-existant: #707078;
     --sidebar-active: #006ce0;
     --sidebar-spacer: #c6c6cd;
 
@@ -146,6 +156,13 @@ code, pre, .hljs, kbd {
 .content a:visited {
     color: var(--links);
     text-decoration: none;
+}
+
+/* Body links are underlined, as on docs.aws.amazon.com, so they do not rely on color alone. */
+.content main a:link,
+.content main a:visited {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
 }
 
 .content main a:hover {
