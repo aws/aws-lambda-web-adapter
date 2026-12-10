@@ -2,7 +2,7 @@
 
 This example shows how to deploy an ASP.NET application using the Lambda Web Adapter packaged as a ZIP file.
 
-The `dotnet8` runtime is used.
+The `dotnet10` runtime is used.
 
 ```yaml
 Resources:
@@ -17,7 +17,7 @@ Resources:
           AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
           RUST_LOG: info
       Layers:
-        - !Sub arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerX86:28
+        - !Sub arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerX86:30
       Events:
         Api:
           Type: HttpApi

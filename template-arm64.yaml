@@ -39,15 +39,9 @@ Resources:
       Type: String
       Value: !Ref LambdaAdapterLayerArm64
 
-  LambdaAdapterLayerArm64VersionParameter:
-    Type: AWS::SSM::Parameter
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      Name: !Sub '/lambda-web-adapter/layer/arm64/${CargoPkgVersion}'
-      Description: !Sub 'Layer ARN for the latest Lambda Web Adapter Arm64 Layer: ${CargoPkgVersion}'
-      Type: String
-      Value: !Ref LambdaAdapterLayerArm64
+  # The version-named parameter (/lambda-web-adapter/layer/arm64/<CargoPkgVersion>)
+  # is published after deployment with `aws ssm put-parameter --overwrite`. See the
+  # matching comment in template-x86_64.yaml for why it cannot live in this stack.
 
 Outputs:
   LambdaAdapterLayerArm64Arn:
