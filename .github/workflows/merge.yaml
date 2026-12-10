@@ -36,7 +36,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install cargo-nextest
-        run: curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C ${CARGO_HOME:-~/.cargo}/bin
+        # Retried, and downloaded to a file rather than piped into tar: the default
+        # shell has no pipefail, so curl's exit status was discarded and a transient
+        # connection reset surfaced as an unrecoverable tar error.
+        run: |
+          curl --retry 5 --retry-all-errors --retry-delay 5 -LsSf \
+            https://get.nexte.st/latest/linux -o /tmp/cargo-nextest.tar.gz
+          tar zxf /tmp/cargo-nextest.tar.gz -C "${CARGO_HOME:-$HOME/.cargo}/bin"
 
       - name: linting
         run: |
@@ -222,13 +228,19 @@ jobs:
         run: |
           echo "CARGO_PKG_VERSION=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[0].version')" >> $GITHUB_ENV
 
+      - name: Resolve the layer stack names
+        run: |
+          # Once, from BETA_STACK_NAME, so the deploy and the publish below cannot drift.
+          echo "X86_STACK=${BETA_STACK_NAME}-x86" >> $GITHUB_ENV
+          echo "ARM64_STACK=${BETA_STACK_NAME}-arm64" >> $GITHUB_ENV
+
       - uses: actions/download-artifact@v4
         with:
           name: packaged-beta-x86_64.yaml
 
       - name: Deploy x86_64 layer to beta account
         run: |
-          sam deploy --stack-name ${BETA_STACK_NAME}-x86 \
+          sam deploy --stack-name ${X86_STACK} \
             --template packaged-beta-x86_64.yaml \
             --parameter-overrides CargoPkgVersion=${CARGO_PKG_VERSION} \
             --capabilities CAPABILITY_IAM \
@@ -244,7 +256,7 @@ jobs:
 
       - name: Deploy arm64 layer to beta account
         run: |
-          sam deploy --stack-name ${BETA_STACK_NAME}-arm64 \
+          sam deploy --stack-name ${ARM64_STACK} \
             --template packaged-beta-arm64.yaml \
             --parameter-overrides CargoPkgVersion=${CARGO_PKG_VERSION} \
             --capabilities CAPABILITY_IAM \
@@ -253,6 +265,23 @@ jobs:
             --image-repository ${BETA_IMAGE_REPOSITORY} \
             --no-fail-on-empty-changeset \
             --role-arn ${BETA_CLOUDFORMATION_EXECUTION_ROLE}
+
+      # Both deploys complete before either pointer is written, deliberately. These steps
+      # need ssm:PutParameter, granted to the PipelineExecutionRole by
+      # LambdaWebAdapterInfrastructureCDK (lib/infra-template.yaml,
+      # PipelineExecutionRolePermissions) — so a region whose pipeline-resources stack has
+      # not been updated with that grant fails here with AccessDenied. Ordered this way,
+      # that failure leaves both layers published and the version pointers stale; ordered
+      # between the deploys, it left the region with a new x86 layer and no arm64 one.
+      - name: Publish versioned x86_64 layer parameter
+        run: |
+          .github/scripts/publish-layer-parameter.sh \
+            "$X86_STACK" x86_64 "${CARGO_PKG_VERSION}" "${BETA_REGION}"
+
+      - name: Publish versioned arm64 layer parameter
+        run: |
+          .github/scripts/publish-layer-parameter.sh \
+            "$ARM64_STACK" arm64 "${CARGO_PKG_VERSION}" "${BETA_REGION}"
 
   e2e-test-zip:
     needs: [deploy-beta]
@@ -271,7 +300,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install cargo-nextest
-        run: curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C ${CARGO_HOME:-~/.cargo}/bin
+        # Retried, and downloaded to a file rather than piped into tar: the default
+        # shell has no pipefail, so curl's exit status was discarded and a transient
+        # connection reset surfaced as an unrecoverable tar error.
+        run: |
+          curl --retry 5 --retry-all-errors --retry-delay 5 -LsSf \
+            https://get.nexte.st/latest/linux -o /tmp/cargo-nextest.tar.gz
+          tar zxf /tmp/cargo-nextest.tar.gz -C "${CARGO_HOME:-$HOME/.cargo}/bin"
 
       - uses: actions/setup-python@v4
         with:
@@ -334,7 +369,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install cargo-nextest
-        run: curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C ${CARGO_HOME:-~/.cargo}/bin
+        # Retried, and downloaded to a file rather than piped into tar: the default
+        # shell has no pipefail, so curl's exit status was discarded and a transient
+        # connection reset surfaced as an unrecoverable tar error.
+        run: |
+          curl --retry 5 --retry-all-errors --retry-delay 5 -LsSf \
+            https://get.nexte.st/latest/linux -o /tmp/cargo-nextest.tar.gz
+          tar zxf /tmp/cargo-nextest.tar.gz -C "${CARGO_HOME:-$HOME/.cargo}/bin"
 
       - uses: actions/setup-python@v4
         with:

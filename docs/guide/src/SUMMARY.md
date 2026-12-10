@@ -23,6 +23,7 @@
 - [Non-HTTP Event Triggers](./features/non-http-events.md)
 - [Multi-Tenancy](./features/multi-tenancy.md)
 - [Lambda Managed Instances](./features/managed-instances.md)
+- [SnapStart](./features/snapstart.md)
 - [Graceful Shutdown](./features/graceful-shutdown.md)
 - [Base Path Removal](./features/base-path-removal.md)
 - [Authorization Header](./features/authorization-header.md)
@@ -32,6 +33,7 @@
 # Examples
 
 - [Examples Overview](./examples/overview.md)
+  - [FastAPI on AWS Lambda](./examples/fastapi.md)
 
 # Development
 
