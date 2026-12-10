@@ -33,6 +33,7 @@
 # Examples
 
 - [Examples Overview](./examples/overview.md)
+  - [FastAPI on AWS Lambda](./examples/fastapi.md)
 
 # Development
 
