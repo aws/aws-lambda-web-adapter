@@ -1371,14 +1371,12 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "lambda_http",
- "percent-encoding",
  "serde_json",
  "tokio",
  "tokio-retry",
  "tower",
  "tower-http",
  "tracing",
- "tracing-subscriber",
  "url",
 ]
 

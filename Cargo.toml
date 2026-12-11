@@ -50,10 +50,6 @@ tokio = { version = "1.48.0", features = [
 ] }
 tokio-retry = "0.3.0"
 tracing = { version = "0.1.40", features = ["log"] }
-tracing-subscriber = { version = "0.3.17", default-features = false, features = [
-    "env-filter",
-    "fmt",
-] }
 tower = "0.5.2"
 tower-http = { version = "0.6.8", features = ["compression-gzip", "compression-br"] }
 url = "2.5.4"
@@ -65,7 +61,6 @@ http-body = "1.0"
 hyper-rustls = "0.27"
 aws-sigv4 = "1.2.3"
 aws-credential-types = "1.2.0"
-percent-encoding = "2.3.0"
 base64 = "0.22.1"
 criterion = { version = "0.5", features = ["html_reports", "async_tokio"] }
 
