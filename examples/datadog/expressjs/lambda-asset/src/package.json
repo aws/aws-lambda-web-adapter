@@ -9,7 +9,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "express": "^4.22.1"
-    "dd-trace": "^5.109.0",
+    "express": "^4.22.1",
+    "dd-trace": "^5.109.0"
   }
 }
