@@ -468,13 +468,14 @@ impl Default for AdapterOptions {
             .into(),
             base_path: get_optional_env_with_deprecation(ENV_REMOVE_BASE_PATH, ENV_REMOVE_BASE_PATH_DEPRECATED),
             pass_through_path: env::var(ENV_PASS_THROUGH_PATH).unwrap_or_else(|_| "/events".to_string()),
-            async_init: get_env_with_deprecation(ENV_ASYNC_INIT, ENV_ASYNC_INIT_DEPRECATED, "false")
-                .parse()
-                .unwrap_or(false),
-            compression: env::var(ENV_ENABLE_COMPRESSION)
-                .unwrap_or_else(|_| "false".to_string())
-                .parse()
-                .unwrap_or(false),
+            async_init: parse_bool_env(
+                ENV_ASYNC_INIT,
+                &get_env_with_deprecation(ENV_ASYNC_INIT, ENV_ASYNC_INIT_DEPRECATED, "false"),
+            ),
+            compression: parse_bool_env(
+                ENV_ENABLE_COMPRESSION,
+                &env::var(ENV_ENABLE_COMPRESSION).unwrap_or_else(|_| "false".to_string()),
+            ),
             invoke_mode: env::var(ENV_INVOKE_MODE)
                 .unwrap_or_else(|_| "buffered".to_string())
                 .as_str()
@@ -946,6 +947,19 @@ fn duration_secs_from_env(name: &str, default_secs: u64) -> Duration {
                  (e.g. use `4` or `0.5`, not `4s`); falling back to the default"
             );
             default
+        }
+    }
+}
+
+/// Parses a boolean env var value, case-insensitively and ignoring surrounding
+/// whitespace (`true`, `True`, `TRUE`, ...). Unrecognized values warn and read as `false`.
+fn parse_bool_env(name: &str, value: &str) -> bool {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" => true,
+        "false" => false,
+        _ => {
+            tracing::warn!(value = %value, "{name} must be 'true' or 'false'; treating as false");
+            false
         }
     }
 }
@@ -1694,6 +1708,16 @@ impl Service<Request> for Adapter<HttpConnector, Body> {
 mod tests {
     use super::*;
     use httpmock::{Method::GET, MockServer};
+
+    #[test]
+    fn test_parse_bool_env_is_case_insensitive() {
+        for v in ["true", "True", "TRUE", " true "] {
+            assert!(parse_bool_env("AWS_LWA_ASYNC_INIT", v), "{v:?} should be true");
+        }
+        for v in ["false", "False", "FALSE", "", "yes", "1"] {
+            assert!(!parse_bool_env("AWS_LWA_ASYNC_INIT", v), "{v:?} should be false");
+        }
+    }
 
     #[test]
     fn test_parse_status_codes() {
