@@ -438,11 +438,23 @@ impl Default for AdapterOptions {
             .unwrap_or_else(|_| "8080".to_string());
 
         // Handle readiness check healthy status codes
-        let readiness_check_healthy_status = if let Ok(val) = env::var(ENV_READINESS_CHECK_HEALTHY_STATUS) {
-            parse_status_codes(&val)
-        } else {
+        let readiness_check_healthy_status = match env::var(ENV_READINESS_CHECK_HEALTHY_STATUS) {
+            Ok(val) => {
+                let codes = parse_status_codes(&val);
+                if codes.is_empty() {
+                    // No response can match an empty list, so the app would never become ready.
+                    tracing::warn!(
+                        value = %val,
+                        "AWS_LWA_READINESS_CHECK_HEALTHY_STATUS is set but has no usable status code; \
+                         falling back to the default 100-499"
+                    );
+                    (100..500).collect()
+                } else {
+                    codes
+                }
+            }
             // Default: 100-499
-            (100..500).collect()
+            Err(_) => (100..500).collect(),
         };
 
         AdapterOptions {
@@ -511,8 +523,10 @@ fn parse_status_codes(input: &str) -> Vec<u16> {
             if part.contains('-') {
                 let range: Vec<&str> = part.split('-').collect();
                 if range.len() == 2 {
-                    if let (Ok(start), Ok(end)) = (range[0].parse::<u16>(), range[1].parse::<u16>()) {
-                        return (start..=end).collect::<Vec<_>>();
+                    if let (Ok(start), Ok(end)) = (range[0].trim().parse::<u16>(), range[1].trim().parse::<u16>()) {
+                        if start <= end {
+                            return (start..=end).collect::<Vec<_>>();
+                        }
                     }
                 }
                 tracing::warn!("Failed to parse status code range: {}", part);
@@ -1704,9 +1718,26 @@ mod tests {
         );
         assert_eq!(parse_status_codes("500"), vec![500]);
         assert_eq!(parse_status_codes("500-502"), vec![500, 501, 502]);
+        assert_eq!(parse_status_codes("500 - 502"), vec![500, 501, 502]);
+        assert_eq!(parse_status_codes("204,2xx"), vec![204]);
         assert_eq!(parse_status_codes("invalid"), Vec::<u16>::new());
         assert_eq!(parse_status_codes("500-invalid"), Vec::<u16>::new());
         assert_eq!(parse_status_codes(""), Vec::<u16>::new());
+    }
+
+    #[test]
+    fn test_healthy_status_without_usable_code_falls_back_to_default() {
+        let default: Vec<u16> = (100..500).collect();
+        for unusable in ["", "2xx", "399-200"] {
+            std::env::set_var(ENV_READINESS_CHECK_HEALTHY_STATUS, unusable);
+            assert_eq!(
+                AdapterOptions::default().readiness_check_healthy_status,
+                default,
+                "value {unusable:?} should fall back to the default"
+            );
+        }
+
+        std::env::remove_var(ENV_READINESS_CHECK_HEALTHY_STATUS);
     }
 
     // Both cases live in one test because they mutate the same process-global env
