@@ -13,18 +13,16 @@ $ cd aws-lambda-web-adapter
 ```
 
 ### Compiling with Docker
-On x86_64 Windows, Linux and macOS, you can run one command to compile Lambda Web Adapter with docker.
-The Dockerfile is [here](../Dockerfile). [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html) should have been installed and configured.
+You can build the Lambda Web Adapter container images using the `Makefile` targets (which invoke `cargo lambda build` and package the extension from scratch via stdin to `docker build`). Make sure [cargo-lambda](https://www.cargo-lambda.info/) and Docker are installed:
 
 ```shell
-$ make build
+$ make build-image-x86
+$ make build-image-arm64
 ```
 
-Once the build completes, it creates two docker images:
-- "aws-lambda-adapter:latest-x86_64" for x86_64.
-- "aws-lambda-adapter:latest-aarch64" for arm64.
-
-AWS Lambda Web Adapter binary is packaged as '/opt/bootstrap' inside each docker image. "aws-lambda-adapter:latest" is tagged to the same image as "aws-lambda-adapter:latest-x86_64".
+Once the builds complete, they create two docker images (using the version from `Cargo.toml`):
+- `aws-lambda-adapter:<version>-x86_64` for x86_64.
+- `aws-lambda-adapter:<version>-aarch64` for arm64.
 
 ### Compiling on macOS
 
