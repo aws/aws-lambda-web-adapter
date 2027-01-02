@@ -10,6 +10,7 @@ use http::HeaderMap;
 use http::Request;
 use http::{Method, Response};
 use httpmock::{
+    HttpMockRequest,
     Method::{DELETE, GET, POST, PUT},
     MockServer,
 };
@@ -659,6 +660,76 @@ async fn test_http_context_headers() {
     assert!(response.headers().contains_key("fizz"));
     assert_eq!("buzz", response.headers().get("fizz").unwrap());
     assert_eq!("OK", body_to_string(response).await);
+}
+
+/// Node.js and the Python web servers decode header bytes as ISO-8859-1, so the
+/// context headers must parse to the original values when read that way.
+#[tokio::test]
+async fn test_http_context_headers_non_ascii_values() {
+    const NAME: &str = "José 山田 😀";
+
+    fn parse_as_latin1(req: &HttpMockRequest, header: &str) -> serde_json::Value {
+        let headers = req.headers();
+        let value = headers.get(header).expect("missing context header");
+        let text: String = value.as_bytes().iter().map(|&b| b as char).collect();
+        serde_json::from_str(&text).expect("context header is not valid JSON")
+    }
+
+    let app_server = MockServer::start();
+    let test_endpoint = app_server.mock(|when, then| {
+        when.method(GET)
+            .path("/")
+            .is_true(|req| {
+                parse_as_latin1(req, "x-amzn-request-context")["authorizer"]["jwt"]["claims"]["name"] == NAME
+            })
+            .is_true(|req| parse_as_latin1(req, "x-amzn-lambda-context")["client_context"]["custom"]["name"] == NAME);
+        then.status(200).body("OK");
+    });
+
+    let mut adapter = Adapter::new(&AdapterOptions {
+        host: app_server.host(),
+        port: app_server.port().to_string(),
+        readiness_check_port: app_server.port().to_string(),
+        readiness_check_path: "/healthcheck".to_string(),
+        ..Default::default()
+    })
+    .expect("Failed to create adapter");
+
+    let event = json!({
+        "version": "2.0",
+        "routeKey": "$default",
+        "rawPath": "/",
+        "rawQueryString": "",
+        "headers": {},
+        "requestContext": {
+            "authorizer": { "jwt": { "claims": { "name": NAME }, "scopes": null } },
+            "http": { "method": "GET", "path": "/", "protocol": "HTTP/1.1" },
+            "stage": "$default",
+            "timeEpoch": 0
+        },
+        "isBase64Encoded": false
+    })
+    .to_string();
+    let mut request = lambda_http::request::from_str(&event).expect("Failed to deserialize event");
+    add_lambda_context_to_request(&mut request);
+    let client_context = json!({
+        "client": {
+            "installationId": "",
+            "appTitle": "",
+            "appVersionName": "",
+            "appVersionCode": "",
+            "appPackageName": ""
+        },
+        "custom": { "name": NAME },
+        "environment": {}
+    });
+    let context = request.extensions_mut().get_mut::<Context>().unwrap();
+    context.client_context = Some(serde_json::from_value(client_context).unwrap());
+
+    let response = adapter.call(request).await.expect("Request failed");
+
+    test_endpoint.assert();
+    assert_eq!(200, response.status());
 }
 
 #[tokio::test]

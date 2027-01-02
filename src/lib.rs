@@ -532,31 +532,39 @@ fn parse_status_codes(input: &str) -> Vec<u16> {
         .collect()
 }
 
-/// Returns `s` with bytes that `http::HeaderValue` rejects removed.
+/// Returns the serialized JSON in `json` with every character outside printable
+/// ASCII written as a `\uXXXX` escape.
 ///
-/// RFC 7230 limits header field values to visible ASCII plus SP/HTAB; bytes
-/// `< 0x20` (except `\t` = 0x09) and DEL (`0x7F`) are forbidden. The
-/// `x-amzn-request-context` and `x-amzn-lambda-context` headers carry
-/// JSON serialized from the Lambda event, which can echo arbitrary bytes
-/// from the original request path. Without this, a request whose path
-/// contains control bytes (e.g. from a security scanner) would fail the
-/// whole invocation with `InvalidHeaderValue`.
+/// The `x-amzn-request-context` and `x-amzn-lambda-context` headers carry JSON
+/// serialized from the Lambda event, which can echo arbitrary text: authorizer
+/// claims, client context, or the original request path. A header value cannot hold
+/// all of it as is:
 ///
-/// Returns `Cow::Borrowed` when no forbidden byte is present (the common
-/// case), avoiding any allocation.
-fn strip_forbidden_header_bytes(s: &str) -> Cow<'_, [u8]> {
-    let bytes = s.as_bytes();
-    if bytes.iter().all(|&b| b == b'\t' || (b >= 0x20 && b != 0x7F)) {
-        Cow::Borrowed(bytes)
-    } else {
-        Cow::Owned(
-            bytes
-                .iter()
-                .copied()
-                .filter(|&b| b == b'\t' || (b >= 0x20 && b != 0x7F))
-                .collect(),
-        )
+/// - `http::HeaderValue` rejects DEL (`0x7F`), which would fail the whole invocation.
+/// - Node.js and the Python WSGI and ASGI servers decode header bytes as ISO-8859-1,
+///   so raw UTF-8 reaches the application garbled (`José` becomes `JosÃ©`).
+///
+/// In serialized JSON such characters only occur inside strings, where RFC 8259
+/// section 7 allows the escaped form, so the parsed value does not change.
+///
+/// Returns `Cow::Borrowed` when there is nothing to escape (the common case),
+/// avoiding any allocation.
+fn escape_json_for_header(json: &str) -> Cow<'_, str> {
+    if json.bytes().all(|b| matches!(b, b' '..=b'~')) {
+        return Cow::Borrowed(json);
     }
+    let mut escaped = String::with_capacity(json.len() * 2);
+    for c in json.chars() {
+        if matches!(c, ' '..='~') {
+            escaped.push(c);
+        } else {
+            // Characters outside the BMP become a surrogate pair, as JSON requires.
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                escaped.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    Cow::Owned(escaped)
 }
 
 /// Percent-decode `input` a single pass. Returns `None` if a `%` escape is
@@ -1591,13 +1599,13 @@ impl Adapter<HttpConnector, Body> {
         // include request context in http header "x-amzn-request-context"
         req_headers.insert(
             HeaderName::from_static("x-amzn-request-context"),
-            HeaderValue::from_bytes(&strip_forbidden_header_bytes(&serde_json::to_string(&request_context)?))?,
+            HeaderValue::from_str(&escape_json_for_header(&serde_json::to_string(&request_context)?))?,
         );
 
         // include lambda context in http header "x-amzn-lambda-context"
         req_headers.insert(
             HeaderName::from_static("x-amzn-lambda-context"),
-            HeaderValue::from_bytes(&strip_forbidden_header_bytes(&serde_json::to_string(&lambda_context)?))?,
+            HeaderValue::from_str(&escape_json_for_header(&serde_json::to_string(&lambda_context)?))?,
         );
 
         // Multi-tenancy support: propagate tenant_id from Lambda context
@@ -2520,38 +2528,32 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_forbidden_header_bytes() {
-        // Tab (0x09) and printable ASCII are preserved; CR/LF, NUL, DEL, and other
-        // C0 control bytes are removed.
-        let out = strip_forbidden_header_bytes("a\tb\nc\rd\u{00}e\u{04}f\u{18}g\u{7f}h");
-        assert_eq!(out.as_ref(), b"a\tbcdefgh");
-        assert!(
-            matches!(out, Cow::Owned(_)),
-            "input had forbidden bytes — must allocate"
-        );
+    fn test_escape_json_for_header() {
+        // Control characters serde_json leaves alone (DEL), two- and three-byte UTF-8,
+        // and a character outside the BMP.
+        let value = serde_json::json!({ "name": "José 山田 😀", "path": "/a\u{7f}\n\tb" });
+        let json = serde_json::to_string(&value).unwrap();
 
-        // UTF-8 multi-byte characters are preserved (all continuation bytes >= 0x80
-        // and lead bytes >= 0xC0 are above the 0x7F threshold).
-        let out = strip_forbidden_header_bytes("héllo");
-        assert_eq!(out.as_ref(), "héllo".as_bytes());
+        let out = escape_json_for_header(&json);
+
+        assert_eq!(
+            out,
+            r#"{"name":"Jos\u00e9 \u5c71\u7530 \ud83d\ude00","path":"/a\u007f\n\tb"}"#
+        );
+        assert!(matches!(out, Cow::Owned(_)));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap(), value);
     }
 
     /// Fast path: input that is already header-safe must not allocate.
     #[test]
-    fn test_strip_forbidden_header_bytes_all_clean() {
+    fn test_escape_json_for_header_all_clean() {
         let input = r#"{"http":{"path":"/api/users"},"requestId":"abc-123"}"#;
-        let out = strip_forbidden_header_bytes(input);
-        assert_eq!(out.as_ref(), input.as_bytes());
+        let out = escape_json_for_header(input);
+        assert_eq!(out, input);
         assert!(
             matches!(out, Cow::Borrowed(_)),
             "header-safe input must not allocate (Cow::Borrowed expected)"
         );
-
-        // Tab is allowed and should also stay on the borrowed fast path.
-        let input = "tab\there";
-        let out = strip_forbidden_header_bytes(input);
-        assert!(matches!(out, Cow::Borrowed(_)));
-        assert_eq!(out.as_ref(), input.as_bytes());
     }
 
     /// Regression test for https://github.com/aws/aws-lambda-web-adapter/issues/732
@@ -2580,9 +2582,9 @@ mod tests {
                 {
                     return false;
                 }
-                // Stripped JSON must deserialize back into the typed RequestContext
+                // Escaped JSON must deserialize back into the typed RequestContext
                 // (not just generic JSON) — proving the structure consumers rely on
-                // survives sanitization.
+                // survives escaping.
                 let Ok(ctx) = serde_json::from_slice::<RequestContext>(req_ctx.as_bytes()) else {
                     return false;
                 };
@@ -2591,7 +2593,7 @@ mod tests {
                 }
 
                 // --- x-amzn-lambda-context: parallel assertion — the second
-                // call site also goes through strip_forbidden_header_bytes, so
+                // call site also goes through escape_json_for_header, so
                 // the header must be present, header-safe, and round-trip into
                 // a Context value.
                 let Some(lambda_ctx) = headers.get("x-amzn-lambda-context") else {
