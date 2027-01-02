@@ -110,8 +110,8 @@ const ENV_LAMBDA_RUNTIME_API: &str = "AWS_LAMBDA_RUNTIME_API";
 static ORIGINAL_LAMBDA_RUNTIME_API: OnceLock<Option<String>> = OnceLock::new();
 
 use http::{
-    header::{HeaderName, HeaderValue},
-    Method, StatusCode,
+    header::{HeaderName, HeaderValue, SET_COOKIE},
+    HeaderMap, Method, StatusCode,
 };
 use http_body::Body as HttpBody;
 use http_body_util::{BodyExt, Empty};
@@ -556,6 +556,60 @@ fn strip_forbidden_header_bytes(s: &str) -> Cow<'_, [u8]> {
                 .filter(|&b| b == b'\t' || (b >= 0x20 && b != 0x7F))
                 .collect(),
         )
+    }
+}
+
+/// Joins the values of every repeated header into one comma-separated value
+/// (RFC 9110 section 5.3). `Set-Cookie` cannot be joined and is left alone.
+fn combine_duplicate_headers(headers: &mut HeaderMap) -> Result<(), Error> {
+    let repeated: Vec<HeaderName> = headers
+        .keys()
+        .filter(|&name| name != SET_COOKIE && headers.get_all(name).iter().nth(1).is_some())
+        .cloned()
+        .collect();
+    for name in repeated {
+        let values: Vec<&[u8]> = headers.get_all(&name).iter().map(HeaderValue::as_bytes).collect();
+        let combined = HeaderValue::from_bytes(&values.join(&b", "[..]))?;
+        headers.insert(name, combined);
+    }
+    Ok(())
+}
+
+/// Wraps the buffered service so that no repeated response header is lost on the way
+/// to an HTTP API or a function URL.
+///
+/// Their response payload (format 2.0) has one string per header name and no
+/// `multiValueHeaders`, and `lambda_http` writes only the first value of a repeated
+/// header into it. The other event sources get `multiValueHeaders`, or are unchanged.
+///
+/// This wraps the service and not [`Adapter::fetch_response`] because
+/// [`CompressionLayer`] adds its own `Vary` header after the adapter has answered.
+#[derive(Clone)]
+struct CombineDuplicateHeaders<S>(S);
+
+impl<S, B> Service<Request> for CombineDuplicateHeaders<S>
+where
+    S: Service<Request, Response = Response<B>, Error = Error>,
+    S::Future: Send + 'static,
+{
+    type Response = Response<B>;
+    type Error = Error;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut core::task::Context<'_>) -> core::task::Poll<Result<(), Self::Error>> {
+        self.0.poll_ready(cx)
+    }
+
+    fn call(&mut self, event: Request) -> Self::Future {
+        let single_value_headers = matches!(event.request_context_ref(), Some(RequestContext::ApiGatewayV2(_)));
+        let response = self.0.call(event);
+        Box::pin(async move {
+            let mut response = response.await?;
+            if single_value_headers {
+                combine_duplicate_headers(response.headers_mut())?;
+            }
+            Ok(response)
+        })
     }
 }
 
@@ -1413,11 +1467,14 @@ impl Adapter<HttpConnector, Body> {
         ));
         match (self.compression, self.invoke_mode) {
             (true, LambdaInvokeMode::Buffered) => {
-                let svc = ServiceBuilder::new().layer(CompressionLayer::new()).service(self);
+                let svc = ServiceBuilder::new()
+                    .layer_fn(CombineDuplicateHeaders)
+                    .layer(CompressionLayer::new())
+                    .service(self);
                 Self::register_and_run(lambda_http::runtime_concurrent(svc), hooks).await
             }
             (_, LambdaInvokeMode::Buffered) => {
-                Self::register_and_run(lambda_http::runtime_concurrent(self), hooks).await
+                Self::register_and_run(lambda_http::runtime_concurrent(CombineDuplicateHeaders(self)), hooks).await
             }
             (_, LambdaInvokeMode::ResponseStream) => {
                 Self::register_and_run(lambda_http::streaming_runtime_concurrent(self), hooks).await

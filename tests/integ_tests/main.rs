@@ -661,6 +661,111 @@ async fn test_http_context_headers() {
     assert_eq!("OK", body_to_string(response).await);
 }
 
+/// Runs the adapter against a mock Lambda Runtime API that hands out `event`, with an
+/// app that repeats response headers, and returns the response posted for it.
+async fn run_event_with_duplicate_response_headers(event: serde_json::Value) -> serde_json::Value {
+    let app_server = MockServer::start();
+    app_server.mock(|when, then| {
+        when.method(GET).path("/hello");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .header("vary", "Origin")
+            .header("link", "</a.css>; rel=preload")
+            .header("link", "</b.js>; rel=preload")
+            .header("set-cookie", "a=1")
+            .header("set-cookie", "b=2")
+            .body("Hello World Hello World Hello World");
+    });
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let runtime_api = MockServer::start();
+    runtime_api.mock(|when, then| {
+        when.method(GET).path("/2018-06-01/runtime/invocation/next");
+        then.status(200)
+            .header("lambda-runtime-aws-request-id", "my_id")
+            .header("lambda-runtime-deadline-ms", "123")
+            .json_body(event);
+    });
+    runtime_api.mock(|when, then| {
+        when.method(POST)
+            .path("/2018-06-01/runtime/invocation/my_id/response")
+            .is_true(move |req| tx.send(req.body_vec()).is_ok());
+        then.status(202);
+    });
+
+    env::set_var("AWS_LAMBDA_RUNTIME_API", runtime_api.address().to_string());
+    env::set_var("AWS_LAMBDA_FUNCTION_NAME", "test_function");
+    env::set_var("AWS_LAMBDA_FUNCTION_MEMORY_SIZE", "128");
+    env::set_var("AWS_LAMBDA_FUNCTION_VERSION", "1");
+
+    let adapter = Adapter::new(&AdapterOptions {
+        host: app_server.host(),
+        port: app_server.port().to_string(),
+        readiness_check_port: app_server.port().to_string(),
+        readiness_check_path: "/healthcheck".to_string(),
+        compression: true,
+        ..Default::default()
+    })
+    .expect("Failed to create adapter");
+    let run = tokio::spawn(adapter.run());
+
+    let response = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+        .await
+        .expect("no response was posted")
+        .unwrap();
+    run.abort();
+    serde_json::from_slice(&response).unwrap()
+}
+
+/// Payload format 2.0 (HTTP API, function URL) has one string per response header.
+#[tokio::test]
+async fn test_duplicate_response_headers_payload_v2() {
+    let response = run_event_with_duplicate_response_headers(json!({
+        "version": "2.0",
+        "routeKey": "$default",
+        "rawPath": "/hello",
+        "rawQueryString": "",
+        "headers": { "accept-encoding": "gzip" },
+        "requestContext": {
+            "http": { "method": "GET", "path": "/hello", "protocol": "HTTP/1.1" },
+            "stage": "$default",
+            "timeEpoch": 0
+        },
+        "isBase64Encoded": false
+    }))
+    .await;
+
+    let headers = &response["headers"];
+    assert_eq!(headers["content-encoding"], "gzip");
+    assert_eq!(headers["link"], "</a.css>; rel=preload, </b.js>; rel=preload");
+    // the second value comes from the compression layer
+    assert_eq!(headers["vary"], "Origin, accept-encoding");
+    assert_eq!(response["cookies"], json!(["a=1", "b=2"]));
+}
+
+/// API Gateway REST takes `multiValueHeaders`, so the values stay separate.
+#[tokio::test]
+async fn test_duplicate_response_headers_payload_v1() {
+    let response = run_event_with_duplicate_response_headers(json!({
+        "resource": "/{proxy+}",
+        "path": "/hello",
+        "httpMethod": "GET",
+        "headers": { "accept-encoding": "gzip" },
+        "multiValueHeaders": { "accept-encoding": ["gzip"] },
+        "requestContext": { "httpMethod": "GET", "path": "/prod/hello", "stage": "prod" },
+        "isBase64Encoded": false
+    }))
+    .await;
+
+    let headers = &response["multiValueHeaders"];
+    assert_eq!(
+        headers["link"],
+        json!(["</a.css>; rel=preload", "</b.js>; rel=preload"])
+    );
+    assert_eq!(headers["vary"], json!(["Origin", "accept-encoding"]));
+    assert_eq!(headers["set-cookie"], json!(["a=1", "b=2"]));
+}
+
 #[tokio::test]
 async fn test_non_http_event_routes_to_configured_pass_through_path() {
     let app_server = MockServer::start();
